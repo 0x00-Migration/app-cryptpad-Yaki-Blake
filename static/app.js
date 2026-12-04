@@ -199,10 +199,171 @@ padBody.addEventListener('input', () => {
     save();
 });
 
+// The runtime this page runs in does not implement execCommand: both
+// queryCommandSupported('bold') and execCommand('bold') answer false, so the buttons
+// have to do the DOM work themselves. Everything below acts on the current selection
+// inside the editor, which is what the person has highlighted when they click.
+const selectionRange = () => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) { return null; }
+    const range = sel.getRangeAt(0);
+    if (!padBody.contains(range.commonAncestorContainer)) { return null; }
+    return range;
+};
+
+/** Wrap the selection in `tag`, or unwrap it when it already sits inside one. */
+const toggleTag = (tag) => {
+    const range = selectionRange();
+    if (!range || range.collapsed) { return false; }
+
+    const wrapper = document.createElement(tag);
+    const existing = (node) => {
+        for (let n = node; n && n !== padBody; n = n.parentNode) {
+            if (n.nodeName.toLowerCase() === tag) { return n; }
+        }
+        return null;
+    };
+
+    // if the whole selection is already inside the tag, take it back out
+    const outer = existing(range.commonAncestorContainer);
+    if (outer) {
+        const text = document.createTextNode(outer.textContent);
+        outer.parentNode.replaceChild(text, outer);
+        const after = document.createRange();
+        after.selectNodeContents(text);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(after);
+        return true;
+    }
+
+    // Surrounding works only for a selection inside one block. A selection that spans
+    // blocks is wrapped per block instead, so the formatting stays a run of text rather
+    // than one element swallowing the whole editor.
+    const blockOf = (node) => {
+        for (let n = node; n && n !== padBody; n = n.parentNode) {
+            if (/^(DIV|P|LI|UL|OL)$/.test(n.nodeName)) { return n; }
+        }
+        return padBody;
+    };
+
+    const startBlock = blockOf(range.startContainer);
+    const endBlock = blockOf(range.endContainer);
+
+    if (startBlock === endBlock) {
+        try {
+            range.surroundContents(wrapper);
+        } catch {
+            wrapper.appendChild(range.extractContents());
+            range.insertNode(wrapper);
+        }
+    } else {
+        // walk the blocks the selection touches and wrap the part inside each
+        const blocks = Array.from(padBody.querySelectorAll('div, p, li'))
+            .filter((n) => range.intersectsNode(n) && !n.querySelector('div, p, li'));
+        if (!blocks.length) { blocks.push(padBody); }
+        for (const block of blocks) {
+            const piece = document.createRange();
+            piece.selectNodeContents(block);
+            if (block === startBlock) { piece.setStart(range.startContainer, range.startOffset); }
+            if (block === endBlock) { piece.setEnd(range.endContainer, range.endOffset); }
+            if (piece.collapsed) { continue; }
+            const bit = document.createElement(tag);
+            try {
+                piece.surroundContents(bit);
+            } catch {
+                bit.appendChild(piece.extractContents());
+                piece.insertNode(bit);
+            }
+        }
+    }
+
+    const sel = window.getSelection();
+    const restored = document.createRange();
+    restored.selectNodeContents(wrapper);
+    sel.removeAllRanges();
+    sel.addRange(restored);
+    return true;
+};
+
+/**
+ * Put the selected blocks into a list, or take them out of one. With nothing selected
+ * the caret's block is used, which is what a person expects from a list button.
+ */
+const toggleList = (tag) => {
+    let range = selectionRange();
+    if (!range) { return false; }
+
+    const blocks = () => {
+        const found = [];
+        const walk = (node) => {
+            for (const child of node.children) {
+                if (['UL', 'OL'].includes(child.tagName)) { found.push(child); continue; }
+                if (/^(DIV|P|LI)$/.test(child.tagName) && child.contains(range.commonAncestorContainer)) {
+                    walk(child);
+                }
+            }
+            if (!found.length && /^(DIV|P|LI)$/.test(node.tagName) && node !== padBody) { found.push(node); }
+        };
+        walk(padBody);
+        if (found.length) { return found; }
+        // nothing structural: treat the caret's block, or the whole editor, as one block
+        return [padBody];
+    };
+
+    const targets = blocks();
+    const alreadyList = targets.length === 1 && ['UL', 'OL'].includes(targets[0].tagName);
+
+    if (alreadyList) {
+        const list = targets[0];
+        const fragment = document.createDocumentFragment();
+        for (const item of Array.from(list.children)) {
+            const p = document.createElement('div');
+            while (item.firstChild) { p.appendChild(item.firstChild); }
+            fragment.appendChild(p);
+        }
+        list.parentNode.replaceChild(fragment, list);
+    } else {
+        const list = document.createElement(tag);
+        for (const target of targets) {
+            const item = document.createElement('li');
+            if (target === padBody) {
+                while (padBody.firstChild) { item.appendChild(padBody.firstChild); }
+            } else {
+                while (target.firstChild) { item.appendChild(target.firstChild); }
+                target.parentNode.replaceChild(list, target);
+            }
+            list.appendChild(item);
+        }
+        if (targets[0] === padBody) { padBody.appendChild(list); }
+    }
+
+    const sel = window.getSelection();
+    const caret = document.createRange();
+    caret.selectNodeContents(padBody);
+    caret.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    return true;
+};
+
+const applyFormat = (command) => {
+    switch (command) {
+        case 'bold': return toggleTag('b');
+        case 'italic': return toggleTag('i');
+        case 'underline': return toggleTag('u');
+        case 'insertUnorderedList': return toggleList('ul');
+        case 'insertOrderedList': return toggleList('ol');
+        default: return false;
+    }
+};
+
 for (const btn of $$('.toolbar button')) {
+    // mousedown, not click: the selection has to survive the press, and a click would
+    // move focus and collapse it first.
     btn.addEventListener('mousedown', (event) => {
         event.preventDefault();
-        document.execCommand(btn.dataset.cmd, false, null);
+        applyFormat(btn.dataset.cmd);
         padBody.focus();
         if (state.doc) {
             state.doc.content.html = padBody.innerHTML;
@@ -403,13 +564,20 @@ const renderSheet = () => {
         }
         table.append(tr);
     }
+    // Formulas are rendered as their text above, which is what you need while editing.
+    // Recompute straight away so a reopened sheet shows the totals, not the formulas.
+    refreshComputed();
 };
 
 let refreshTimer = null;
-const refreshComputed = () => {
+function refreshComputed() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
+        // The timer outlives a document switch, so the grid may be gone or a different
+        // one by the time it fires. Nothing to recompute then.
+        if (state.doc?.type !== 'sheet') { return; }
         const inputs = $$('#sheet-grid input');
+        if (inputs.length < ROWS * COLS) { return; }
         let index = 0;
         for (let row = 0; row < ROWS; row += 1) {
             for (let col = 0; col < COLS; col += 1) {
@@ -423,7 +591,7 @@ const refreshComputed = () => {
             }
         }
     }, 120);
-};
+}
 
 // ---------------------------------------------------------------------------
 // Kanban
