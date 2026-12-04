@@ -10,7 +10,8 @@
 import { createServer } from 'node:http';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const DATA_DIR = process.env.ACDE_APP_DATA || join(process.cwd(), 'data');
 const DOCS_DIR = join(DATA_DIR, 'docs');
@@ -314,7 +315,12 @@ const server = createServer((req, res) => {
 
 // Static files travel in the runtime archive next to this file; the platform does not
 // serve them for us because `entry` is "/" (the app renders its own pages).
-const STATIC_DIR = join(import.meta.dir, 'static');
+// `import.meta.dir` is Bun-only; Node has `import.meta.dirname` from 20.11 and only
+// `fileURLToPath` before that. Take whichever the runtime offers.
+const HERE = import.meta.dir
+    || import.meta.dirname
+    || dirname(fileURLToPath(import.meta.url));
+const STATIC_DIR = join(HERE, 'static');
 const MIME = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
