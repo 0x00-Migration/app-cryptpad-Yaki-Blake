@@ -5,8 +5,7 @@
   "scripts": {
     "dev": "acdev dev",
     "build": "acdev build",
-    "check": "acdev check",
-    "pack:runtime": "node scripts/pack-runtime.mjs"
+    "check": "acdev check"
   },
   "devDependencies": {
     "@acde/api": "file:./.acde-sdk"

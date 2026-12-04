@@ -1,7 +1,10 @@
 {
-  "$schema": "./acde.config.schema.json",
-  // CryptPad on Dopame OS. `entry: "/"` means the backend renders every page: CryptPad's
-  // own `http` node serves the client tree, and server.ts proxies to it unchanged.
+  // CryptPad on Dopame OS.
+  //
+  // The platform gives an app page one document and no nested frames, so the client runs
+  // as a single page served from `static/` and the backend keeps every document. The
+  // backend owns listen() so the page can reach `/api/*` on the same origin, and it owns
+  // the saved data, which lives under ACDE_APP_DATA.
   "type": "app",
   "id": "cryptpad",
   "label": "CryptPad",
@@ -9,17 +12,12 @@
   "entry": "/",
   "public": "static",
   "backend": {
-    "entry": "server.ts",
-    // Logical only. The acde preload turns listen(3000) into <ACDE_APP_SOCKETS>/3000.sock;
-    // no TCP port is opened. CryptPad's own nodes get probed ports of their own.
+    "entry": "server.js",
     "port": 3000,
-    // `acdev build` copies each listed file into backend/ at the same relative path.
-    // The archive is 130.2 MiB, so it ships as two numbered parts (the manifest's
-    // `parts` field says how many); the backend concatenates them before extracting.
     "files": [
-      "public/runtime/cryptpad-runtime.tar.gz.part00",
-      "public/runtime/cryptpad-runtime.tar.gz.part01",
-      "public/runtime/runtime-manifest.json"
+      "static/index.html",
+      "static/app.js",
+      "static/app.css"
     ]
   },
   "capabilities": {},

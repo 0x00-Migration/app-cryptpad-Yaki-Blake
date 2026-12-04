@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CryptPad</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="bar">
+    <div class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6l-8-3Z"/><path d="M9.5 12.5 11 14l4-4"/></svg>
+        <span>CryptPad</span>
+    </div>
+    <nav id="nav" hidden>
+        <button data-view="cabinet" class="active">云盘</button>
+        <button data-view="pad">富文本</button>
+        <button data-view="sheet">表格</button>
+        <button data-view="kanban">看板</button>
+    </nav>
+    <div id="who"><span id="uname"></span><button id="logout" hidden>退出</button></div>
+</header>
+
+<main>
+    <section id="view-auth" class="view">
+        <h1>登录或注册</h1>
+        <p class="hint">账号与文档保存在本应用自己的数据目录里，重启后仍可登录。</p>
+        <form id="auth-form">
+            <label>用户名<input name="name" autocomplete="username" required minlength="3" maxlength="32"></label>
+            <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="6"></label>
+            <div class="row">
+                <button type="submit" data-mode="login">登录</button>
+                <button type="button" id="register">注册</button>
+            </div>
+            <p id="auth-error" class="error" hidden></p>
+        </form>
+    </section>
+
+    <section id="view-cabinet" class="view" hidden>
+        <div class="row spread">
+            <h1>云盘</h1>
+            <div class="row">
+                <button data-new="pad">+ 富文本</button>
+                <button data-new="sheet">+ 表格</button>
+                <button data-new="kanban">+ 看板</button>
+            </div>
+        </div>
+        <ul id="doc-list" class="doc-list"></ul>
+        <p id="empty" class="hint" hidden>还没有文档，用上面的按钮新建一个。</p>
+    </section>
+
+    <section id="view-doc" class="view" hidden>
+        <div class="row spread doc-head">
+            <input id="doc-title" class="title" maxlength="120">
+            <span id="doc-status" class="status"></span>
+        </div>
+
+        <div id="editor-pad" class="editor" hidden>
+            <div class="toolbar">
+                <button data-cmd="bold" title="加粗"><b>B</b></button>
+                <button data-cmd="italic" title="斜体"><i>I</i></button>
+                <button data-cmd="underline" title="下划线"><u>U</u></button>
+                <button data-cmd="insertUnorderedList" title="列表">• 列表</button>
+                <button data-cmd="insertOrderedList" title="编号">1. 编号</button>
+            </div>
+            <div id="pad-body" class="pad-body" contenteditable="true" data-placeholder="输入文字，用上面的按钮设置加粗和列表…"></div>
+        </div>
+
+        <div id="editor-sheet" class="editor" hidden>
+            <table id="sheet-grid" class="sheet-grid"></table>
+            <p class="hint">支持 <code>=A1+B1</code>、<code>=SUM(A1:A3)</code>、<code>=(A1+A2)*2</code>；结果会随单元格变化重算。</p>
+        </div>
+
+        <div id="editor-kanban" class="editor" hidden>
+            <div id="board" class="board"></div>
+            <button id="add-column">+ 列</button>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
