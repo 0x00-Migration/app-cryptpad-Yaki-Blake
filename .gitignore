@@ -1,6 +1,5 @@
 node_modules/
 .acde/
-.acde-sdk/
 .pack/
 
 # Derived client tree: CryptPad's www/ already ships inside the runtime archive and is
