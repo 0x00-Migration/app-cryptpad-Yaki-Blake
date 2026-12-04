@@ -243,6 +243,10 @@
                 "entry": {
                   "type": "string"
                 },
+                "files": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "port": {
                   "type": "integer",
                   "minimum": 0,

@@ -1,0 +1,7 @@
+# Runtime archives are large binaries; keep them out of text diffs and merge logic.
+*.tar.gz filter=lfs diff=lfs merge=lfs -text
+*.tar.gz.part* filter=lfs diff=lfs merge=lfs -text
+*.tar.xz filter=lfs diff=lfs merge=lfs -text
+*.txz filter=lfs diff=lfs merge=lfs -text
+*.zip filter=lfs diff=lfs merge=lfs -text
+*.node filter=lfs diff=lfs merge=lfs -text

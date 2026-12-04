@@ -1,2 +1,9 @@
 node_modules/
 .acde/
+.acde-sdk/
+.pack/
+
+# Derived client tree: CryptPad's www/ already ships inside the runtime archive and is
+# served by the app's own http node, so a second copy here would just bloat the repo.
+static/*
+!static/.gitkeep
