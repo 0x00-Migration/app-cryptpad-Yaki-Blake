@@ -2,6 +2,13 @@
 
 协作套件在 Dopame OS 上的应用：注册登录、云盘、富文本、电子表格、看板，改动在两个窗口之间实时同步。
 
+## 来源与许可证
+
+迁移自 CryptPad 2026.10.2（上游为 AGPL-3.0）。平台不给页面嵌套 iframe 的 `contentDocument`，
+上游的 sframe（外层页 + `inner.html` iframe）架构在这里跑不起来，因此本应用是**重写实现**：
+编辑器、账号、存储和同步都重新写成了单页应用，**未包含任何上游源码**。随包不带外部服务，
+后端 `server.js` 与数据全部在应用自己的目录里。许可证见 [LICENSE](LICENSE)（AGPL-3.0-only）。
+
 ## 形态
 
 平台给应用页一个 document，且页面内的 iframe 拿不到 `contentDocument`，所以客户端跑成**单页**（`static/`），由应用自己的后端在 `server.js` 里提供：
@@ -50,6 +57,33 @@ acdev test           # 五项验收，一条命令
 所以能并行也能单独跑（`-t "rich text"`）。断言走页面本身，点按钮、打字、读 DOM，不绕过界面直接调接口。
 
 `acdev eval <web> -` 可以从 stdin 读脚本，排查时比命令行拼引号稳。
+
+## 应用动作（总管可操作 / 可调用）
+
+总管的屏幕工具看不到第三方应用的控件，所以五项功能都声明成了「应用动作」，总管把它们当工具调用。
+动作在 `acde.config.jsonc` 的 `actions` 中声明，页面用 `acde:actions` 的 `handle()` 实现，走的是和人
+点界面时同一套状态与函数。本地自测：`acdev action cryptpad <动作> '<参数 JSON>'`。
+
+| 动作 | 对应核心任务 | 测试数据 | 预期结果 |
+| --- | --- | --- | --- |
+| `register` | ①注册登录 | `{"name":"agenttest1","password":"secret123"}` | `{"ok":true,"output":{"user":"agenttest1"}}`，界面进云盘 |
+| `login` / `logout` | ①退出再登录 | `{"name":"agenttest1","password":"secret123"}` / `{}` | 登录后 `user=agenttest1`；退出后 `user=null`，回到登录页 |
+| `list_documents` | ①重登后文档仍在 | 退出再登录后 `{}` | 返回此前建的 3 个文档，标题/类型不变 |
+| `create_document` | ②④⑤建文档 | `{"type":"pad"}` / `sheet` / `kanban` | 返回新文档 id，并打开对应编辑器 |
+| `write_pad` / `read_pad` | ②加粗与列表重开仍在 | `{"html":"<b>粗体字</b><ul><li>列表项</li></ul>"}` | 写入后 `read_pad` 回读同样的 `<b>` 与 `<ul>`，退出重开后仍在 |
+| `set_cell` / `get_cell` | ④公式重开仍在 | 行0列0=1、列1=2、列2=`=SUM(A1:B1)` | `get_cell` 返回 `raw:=SUM(A1:B1)`、`display:"3"`，重开后仍是 3 |
+| `board_state` | ⑤看板列与卡片 | 建看板后 `{}` | 返回两个初始列（To do / Done）及其卡片 |
+| `add_card` / `move_card` | ⑤加卡并拖到别列 | 加卡取返回的 card.id，`move_card` 带 `toColumn` | 卡片出现在目标列，`board_state` 复核落位，重开后仍在 |
+| `broadcast_note` | ③两窗口实时同步 | `{"html":"<b>另一窗口写入</b>"}` | 以另一身份写当前文档，本窗口的 SSE 订阅收到并更新（origin=`manager-agent`） |
+| `open_document` / `get_state` | 辅助：按标题/类型/ id 打开、查当前用户与文档 | `{"title":"新富文本文档"}` / `{}` | 打开目标文档；`get_state` 报当前 user/view/doc |
+
+以上 15 个动作已在 `acdev action` 下逐条实测通过。
+
+## 用了哪些 AI 工具
+
+- 编码与排障：DeepSeek Harness（DSH）作为主会话框架，配合其多模型路由（Trae / WorkBuddy 侧的模型）做代码生成与推理。
+- 平台工具链：`acdev` 1.2.3（`check` / `dev` / `build` / `test` / `action` / `eval`）。
+- 说明：以上为本应用实际使用的工具，可按会话记录核对；未使用超出上述范围的服务。
 
 ## 运行环境
 

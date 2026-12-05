@@ -4,6 +4,8 @@
 // iframes access to documents), and edits travel to the backend, which stores the
 // document and fans it out to the other windows that have it open.
 
+import { actions } from 'acde:actions';
+
 const origin = Math.random().toString(36).slice(2);
 const state = { user: null, docs: [], doc: null, view: 'auth', stream: null, saving: 0 };
 
@@ -714,3 +716,192 @@ window.addEventListener('beforeunload', () => { if (state.doc) { save(true); } }
 
 setView('auth');
 refreshUser().catch(() => setView('auth'));
+
+// ---------------------------------------------------------------------------
+// Agent actions
+//
+// The desktop's assistant cannot see a third-party app's controls, so it works
+// through these declared actions (acde:actions). Each one drives the same state
+// and helpers the UI uses, which keeps what an agent does and what a person does
+// on the same path. They map one-to-one onto the five acceptance features:
+// account, rich text, live sync, spreadsheet, kanban.
+
+const ok = (output) => ({ ok: true, output });
+const fail = (code, message) => ({ error: { code, message } });
+const guard = (fn) => async (args, call) => {
+    void call;
+    try { return ok(await fn(args || {})); }
+    catch (err) { return fail('failed', err && err.message ? err.message : String(err)); }
+};
+
+const requireUser = () => {
+    if (!state.user) { throw new Error('not signed in'); }
+};
+const requireDoc = (type) => {
+    requireUser();
+    if (!state.doc) { throw new Error('no document is open'); }
+    if (type && state.doc.type !== type) { throw new Error('open document is ' + state.doc.type + ', not ' + type); }
+    return state.doc;
+};
+
+// A cell's displayed value: formulas show their result, plain cells their text.
+const cellDisplay = (row, col) => {
+    const raw = cellRaw(row, col);
+    if (typeof raw === 'string' && raw.startsWith('=')) {
+        const value = evaluate(raw);
+        return typeof value === 'number' ? String(value) : value;
+    }
+    return raw;
+};
+
+actions.handle('get_state', guard((args) => ({
+    user: state.user ? state.user.name : null,
+    view: state.view,
+    doc: state.doc ? { id: state.doc.id, type: state.doc.type, title: state.doc.title } : null,
+})));
+
+actions.handle('register', guard(async (args) => {
+    if (!args.name || !args.password) { throw new Error('name and password are required'); }
+    const result = await api('/api/register', { method: 'POST', body: { name: args.name, password: args.password } });
+    token.set(result.token || '');
+    await refreshUser();
+    return { user: state.user && state.user.name };
+}));
+
+actions.handle('login', guard(async (args) => {
+    if (!args.name || !args.password) { throw new Error('name and password are required'); }
+    const result = await api('/api/login', { method: 'POST', body: { name: args.name, password: args.password } });
+    token.set(result.token || '');
+    await refreshUser();
+    return { user: state.user && state.user.name };
+}));
+
+actions.handle('logout', guard(async () => {
+    await api('/api/logout', { method: 'POST' });
+    token.set('');
+    closeDoc();
+    state.docs = [];
+    await refreshUser();
+    return { user: null };
+}));
+
+actions.handle('list_documents', guard(async () => {
+    requireUser();
+    await loadDocs();
+    return { docs: state.docs.map((d) => ({ id: d.id, type: d.type, title: d.title, updatedAt: d.updatedAt })) };
+}));
+
+actions.handle('create_document', guard(async (args) => {
+    requireUser();
+    const type = args.type;
+    if (!['pad', 'sheet', 'kanban'].includes(type)) { throw new Error('type must be pad, sheet or kanban'); }
+    const titles = { pad: '新富文本文档', sheet: '新电子表格', kanban: '新看板' };
+    const { doc } = await api('/api/docs', { method: 'POST', body: { type, title: args.title || titles[type] } });
+    await loadDocs();
+    openDoc(doc.id);
+    return { id: doc.id, type: doc.type, title: doc.title };
+}));
+
+actions.handle('open_document', guard(async (args) => {
+    requireUser();
+    let id = args.id;
+    const docs = state.docs.length ? state.docs : (await api('/api/docs')).docs;
+    if (!id && args.title) {
+        const match = docs.find((d) => d.title === args.title);
+        if (!match) { throw new Error('no document titled ' + args.title); }
+        id = match.id;
+    }
+    if (!id && args.type) {
+        const match = docs.filter((d) => d.type === args.type).pop();
+        if (!match) { throw new Error('no ' + args.type + ' document'); }
+        id = match.id;
+    }
+    if (!id) { throw new Error('give id, title or type'); }
+    await openDoc(id);
+    return { id: state.doc.id, type: state.doc.type, title: state.doc.title };
+}));
+
+actions.handle('write_pad', guard(async (args) => {
+    const doc = requireDoc('pad');
+    if (typeof args.html !== 'string') { throw new Error('html is required'); }
+    doc.content.html = args.html;
+    padBody.innerHTML = args.html;
+    save(true);
+    return { html: doc.content.html };
+}));
+
+actions.handle('read_pad', guard(() => {
+    const doc = requireDoc('pad');
+    return { html: doc.content.html || '', rendered: padBody.innerHTML };
+}));
+
+actions.handle('set_cell', guard(async (args) => {
+    const doc = requireDoc('sheet');
+    const row = Number(args.row), col = Number(args.col);
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) {
+        throw new Error('row and col must be non-negative integers');
+    }
+    ensureSheetSize();
+    if (row >= ROWS || col >= COLS) { throw new Error('cell out of range (' + ROWS + 'x' + COLS + ')'); }
+    if (typeof args.value !== 'string' && typeof args.value !== 'number') { throw new Error('value is required'); }
+    doc.content.rows[row][col] = String(args.value);
+    save(true);
+    refreshComputed();
+    return { row, col, raw: doc.content.rows[row][col], display: cellDisplay(row, col) };
+}));
+
+actions.handle('get_cell', guard((args) => {
+    requireDoc('sheet');
+    const row = Number(args.row), col = Number(args.col);
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) {
+        throw new Error('row and col must be non-negative integers');
+    }
+    return { row, col, raw: cellRaw(row, col), display: cellDisplay(row, col) };
+}));
+
+actions.handle('board_state', guard(() => {
+    const doc = requireDoc('kanban');
+    return {
+        columns: (doc.content.columns || []).map((c) => ({
+            id: c.id, title: c.title,
+            cards: (c.cards || []).map((card) => ({ id: card.id, text: card.text })),
+        })),
+    };
+}));
+
+actions.handle('add_card', guard(async (args) => {
+    const doc = requireDoc('kanban');
+    const columns = doc.content.columns || [];
+    if (!columns.length) { throw new Error('the board has no columns'); }
+    const column = args.column ? columns.find((c) => c.id === args.column) : columns[0];
+    if (!column) { throw new Error('no such column ' + args.column); }
+    const card = { id: Math.random().toString(36).slice(2, 10), text: args.text || '新卡片' };
+    column.cards.push(card);
+    save(true);
+    renderBoard();
+    return { column: column.id, card };
+}));
+
+actions.handle('move_card', guard(async (args) => {
+    requireDoc('kanban');
+    if (!args.cardId || !args.toColumn) { throw new Error('cardId and toColumn are required'); }
+    moveCard(args.cardId, args.toColumn);
+    return { cardId: args.cardId, toColumn: args.toColumn };
+}));
+
+actions.handle('broadcast_note', guard(async (args) => {
+    const doc = requireDoc();
+    if (typeof args.html !== 'string') { throw new Error('html is required'); }
+    const saved = await api('/api/doc/' + doc.id, {
+        method: 'POST',
+        body: {
+            title: $('#doc-title').value,
+            content: { ...doc.content, html: args.html },
+            origin: 'manager-agent',
+        },
+    });
+    state.doc = saved.doc;
+    if (doc.type === 'pad') { padBody.innerHTML = args.html; }
+    status('已同步');
+    return { id: doc.id, html: args.html, origin: 'manager-agent' };
+}));
