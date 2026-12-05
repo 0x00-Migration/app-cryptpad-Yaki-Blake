@@ -2,12 +2,29 @@
 
 协作套件在 Dopame OS 上的应用：注册登录、云盘、富文本、电子表格、看板，改动在两个窗口之间实时同步。
 
-## 来源与许可证
+## Upstream（来源与许可证）
 
-迁移自 CryptPad 2026.10.2（上游为 AGPL-3.0）。平台不给页面嵌套 iframe 的 `contentDocument`，
+迁移自 [CryptPad](https://github.com/xwiki-labs/cryptpad)，上游版本标识 `2026.10.2`（本次迁移按该版本规格实现；未随迁移包保留上游 commit）。上游为 AGPL-3.0。平台不给页面嵌套 iframe 的 `contentDocument`，
 上游的 sframe（外层页 + `inner.html` iframe）架构在这里跑不起来，因此本应用是**重写实现**：
 编辑器、账号、存储和同步都重新写成了单页应用，**未包含任何上游源码**。随包不带外部服务，
 后端 `server.js` 与数据全部在应用自己的目录里。许可证见 [LICENSE](LICENSE)（AGPL-3.0-only）。
+
+## Changes
+
+本应用是**重写实现**：没有 `upstream/` 子模块，也没有 `patches/` 或对上游源码的 patch。原因是平台不提供嵌套 iframe 的
+`contentDocument`，上游 sframe 架构无法在此运行，只能按上游功能规格重写。相对上游的关键改动（含原因）：
+
+| 改动 | 为什么 | 对应实现 |
+| --- | --- | --- |
+| sframe iframe 架构 → 单页应用 | 平台页面拿不到 iframe 的 `contentDocument` | `static/index.html` + `static/app.js`；对应迁移提交 `8e68419` |
+| 多窗口 iframe 消息同步 → 后端 SSE 广播 | 同上，跨窗口改走服务端 | `server.js` 的 `/api/stream`，`origin` 忽略自身回显；对应迁移提交 `ae4dd20` |
+| 富文本工具栏 → 直接操作 DOM 选区 | 运行时不支持 `execCommand`（`queryCommandSupported` 与 `execCommand` 均返回 false） | `static/app.js`；对应修复提交 `55e8c1f` |
+| 数据 → `ACDE_APP_DATA` 的 JSON 文件 | 平台只提供该持久目录，应用要自带数据层 | `server.js` 的 `users.json` / `sessions.json` / `docs/`；对应迁移提交 `ae4dd20` |
+
+## Services
+
+- **随包服务**：无。应用服务为自带 `server.js`（Node `node:http`；项目工具链固定 Bun `1.4.5`，guest 运行时使用 Dopame OS 提供的 Node），账号、文档、SSE 广播均由它提供；页面通过同源 `/api/*` 与 `EventSource` 连接，后端由平台映射到 AF_UNIX socket。
+- **现场安装服务**：无。不需要数据库、缓存或外部服务；数据落 `ACDE_APP_DATA`（见“数据”章节），只依赖 Dopame OS 自带的 Node/Bun 运行时。
 
 ## 形态
 
@@ -34,15 +51,20 @@ docs/<id>.json   文档：type、title、owner、content
 
 登录成功后后端返回 token，前端存在 `localStorage`，每次请求走 `x-cp-token` 头（平台页面不保留后端下发的 cookie）；事件流 `EventSource` 不能带头，所以订阅改用 `?t=`。
 
-## 五项验收
+## Checking the core features（五项验收）
 
-| 项 | 做法 |
-| --- | --- |
-| 注册登录、重登后文档仍在 | `/api/register` `/api/login` 返回 token；文档按 `owner` 归属，重开页面用 token 拉 `/api/docs` |
-| 富文本加粗与列表、重开仍在 | `contenteditable` + `execCommand`，内容以 HTML 存进 `content.html` |
-| 两窗口同文档实时同步 | 保存时后端把文档推给该文档的 SSE 订阅者，`origin` 用来忽略自己的回显 |
-| 表格公式、重开仍在 | `tokenize` + 递归下降求值器：`+ - * / ( )`、单元格引用、`SUM/AVG/MIN/MAX` 范围 |
-| 看板加列加卡、拖到别列 | HTML5 拖放，落点改写 `content.columns` 后立即保存并广播 |
+| 项 | 步骤 | 应看到什么 |
+| --- | --- | --- |
+| 注册登录、重登后文档仍在 | 注册 `agenttest1` → 退出 → 同账号重登 | 进云盘；此前建的文档按 `owner` 归属，重开后标题/类型不变 |
+| 富文本加粗与列表、重开仍在 | 新建 pad，用工具栏加粗与列表，保存后重开 | 内容以 HTML 存进 `content.html`；`read_pad` 回读同样的 `<b>` 与 `<ul>`，重开仍在 |
+| 两窗口同文档实时同步 | 两个窗口打开同一文档，其中一个写入 | 另一窗口经 SSE 收到并更新，无需刷新；`origin` 忽略自身回显 |
+| 表格公式、重开仍在 | 行0列0=1、列1=2、列2=`=SUM(A1:B1)`，重开 | `get_cell` 返回 `raw:=SUM(A1:B1)`、`display:"3"`；重开后仍显示 3 |
+| 看板加列加卡、拖到别列 | 建看板 → 加卡 → 拖到别的列 → 重开 | 卡片出现在目标列，`board_state` 复核落位，重开后仍在 |
+
+## New features
+
+本应用按上游 CryptPad 的五项核心功能规格重写，未增加上游之外的用户可见功能。
+平台适配差异（单页化、后端 SSE 同步、DOM 选区替代 `execCommand`、数据落 `ACDE_APP_DATA`）属于 Changes 中的适配，不是新功能。
 
 ## 开发
 
@@ -58,7 +80,7 @@ acdev test           # 五项验收，一条命令
 
 `acdev eval <web> -` 可以从 stdin 读脚本，排查时比命令行拼引号稳。
 
-## 应用动作（总管可操作 / 可调用）
+## Manager AI（应用动作：总管可操作 / 可调用）
 
 总管的屏幕工具看不到第三方应用的控件，所以五项功能都声明成了「应用动作」，总管把它们当工具调用。
 动作在 `acde.config.jsonc` 的 `actions` 中声明，页面用 `acde:actions` 的 `handle()` 实现，走的是和人
@@ -79,7 +101,7 @@ acdev test           # 五项验收，一条命令
 
 以上 15 个动作已在 `acdev action` 下逐条实测通过。
 
-## 用了哪些 AI 工具
+## AI tools（用了哪些 AI 工具）
 
 - 编码与排障：DeepSeek Harness（DSH）作为主会话框架，配合其多模型路由（Trae / WorkBuddy 侧的模型）做代码生成与推理。
 - 平台工具链：`acdev` 1.2.3（`check` / `dev` / `build` / `test` / `action` / `eval`）。
